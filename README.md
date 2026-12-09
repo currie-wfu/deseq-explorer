@@ -15,6 +15,14 @@ Your files are read locally by your browser. Nothing is uploaded, and no data is
 
 The loaded data is remembered in your browser, so it is still there next time. **Remove all files** clears it.
 
+## Making a figure
+
+Tick genes in the Summary table (the header checkbox selects every gene shown). Selections are kept as you run new searches. The **Figure** panel at the bottom draws a forest plot with one row per gene and a marker and 95% CI bar for each comparison.
+
+You can choose, for each comparison, whether it is shown, its legend label, colour and marker. Style options cover gene order (by mean log2FC, as selected or alphabetical), gene name case, font and size, width, x-axis range and title, legend position, row shading, open markers for genes above the padj cutoff, and a transparent background.
+
+**Download SVG** gives a vector file with editable text, grouped into layers (row shading, data, gene labels, axis, legend) for Illustrator or Inkscape. **Download PNG** gives a high-resolution image.
+
 ## Expected file format
 
 Columns are matched by header name, in any order. Matching ignores case and punctuation.

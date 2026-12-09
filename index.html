@@ -80,6 +80,20 @@ td.na { color: var(--muted); }
 .legend { display: flex; flex-wrap: wrap; gap: 14px; color: var(--muted); font-size: 12.5px; margin-bottom: 10px; }
 .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
 .sectionhead { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 10px; }
+td.selcol, th.selcol { text-align: center; width: 28px; padding-left: 4px; padding-right: 4px; }
+.chip { display: inline-flex; align-items: center; gap: 2px; background: var(--chip); border-radius: 999px; padding: 2px 2px 2px 10px; margin: 0 6px 6px 0; font: 12.5px ui-monospace, Menlo, monospace; }
+.chip button { border: 0; background: transparent; padding: 0 7px; color: var(--muted); font-size: 15px; line-height: 1; }
+.figgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px 18px; margin-top: 14px; }
+.figgrid label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 12.5px; }
+.figgrid label.inline { flex-direction: row; align-items: center; gap: 6px; }
+.figgrid input[type=text], .figgrid input[type=number], .figgrid select { width: 100%; }
+.figcomps { width: auto; margin-top: 8px; }
+.figcomps th, .figcomps td { text-align: left; border: 0; padding: 4px 10px 4px 0; }
+.figcomps input[type=text] { width: 180px; }
+input[type=color] { width: 42px; height: 28px; padding: 0 2px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); }
+.figpreview { background: #ffffff; border: 1px solid var(--border); border-radius: 8px; padding: 14px; margin-top: 14px; overflow-x: auto; }
+.figpreview svg { max-width: 100%; height: auto; display: block; margin: 0 auto; }
+h3.sub2 { font-size: 13px; margin: 16px 0 0; color: var(--text); }
 </style>
 </head>
 <body>
@@ -133,6 +147,36 @@ td.na { color: var(--muted); }
   <section id="cardPanel" hidden>
     <div class="legend" id="legend"></div>
     <div class="cards" id="cards"></div>
+  </section>
+
+  <section class="panel" id="figPanel" hidden style="margin-top:16px">
+    <div class="sectionhead"><h2>Figure</h2><span class="hint" style="margin:0">Forest plot of log2FC &plusmn; 95% CI for the genes you tick in the Summary table.</span></div>
+    <div id="selChips"></div>
+    <button class="iconbtn" id="clearSel" hidden>Clear selection</button>
+    <h3 class="sub2">Comparisons</h3>
+    <div class="tablewrap"><table class="figcomps" id="figComps"></table></div>
+    <h3 class="sub2">Style</h3>
+    <div class="figgrid">
+      <label>Gene order <select id="figOrder"><option value="desc">Mean log2FC, highest at top</option><option value="asc">Mean log2FC, lowest at top</option><option value="sel">Order selected</option><option value="alpha">Alphabetical</option></select></label>
+      <label>Gene names <select id="figNames"><option value="asis">As in file</option><option value="title">Title case (Ptch2)</option><option value="upper">Upper case (PTCH2)</option></select></label>
+      <label>Legend <select id="figLegend"><option value="auto">Auto (inside, clear of data)</option><option value="lr">Inside, bottom right</option><option value="ur">Inside, top right</option><option value="ll">Inside, bottom left</option><option value="ul">Inside, top left</option><option value="outside">Outside, right</option><option value="none">None</option></select></label>
+      <label>Font <input type="text" id="figFont" value="Avenir Next"></label>
+      <label>Font size (px) <input type="number" id="figFs" value="16" min="8" max="40" step="1"></label>
+      <label>Width (px) <input type="number" id="figW" value="640" min="300" max="3000" step="10"></label>
+      <label>X axis min <input type="number" id="figXmin" step="0.5" placeholder="auto"></label>
+      <label>X axis max <input type="number" id="figXmax" step="0.5" placeholder="auto"></label>
+      <label>X axis title <input type="text" id="figXTitle" value="log2 fold change (± 95% CI)"></label>
+      <label class="inline"><input type="checkbox" id="figBands" checked> Shade alternate rows</label>
+      <label class="inline"><input type="checkbox" id="figOpen"> Open markers if padj &ge; cutoff</label>
+      <label class="inline"><input type="checkbox" id="figBg"> Transparent background</label>
+    </div>
+    <div class="figpreview" id="figPreview"></div>
+    <div id="figMsg"></div>
+    <div class="controls">
+      <button class="primary" id="figSvg" disabled>Download SVG</button>
+      <button id="figPng" disabled>Download PNG</button>
+      <span class="hint" style="margin:0">The SVG opens in Illustrator or Inkscape with editable text, grouped by layer. If the chosen font is not installed, a similar font is used.</span>
+    </div>
   </section>
 </main>
 
@@ -338,7 +382,9 @@ function dataChanged() {
   allGenes = [...new Set(byUpper.values())].sort();
   groupColor = new Map();
   [...new Set(conds.flatMap(groupNames))].sort(byName).forEach((g, i) => groupColor.set(g, PAL[i % PAL.length]));
+  ensureFig();
   renderCondList();
+  renderFigPanel();
   saveData();
   if (q.value.trim()) run(); else render();
 }
@@ -441,16 +487,18 @@ function render() {
   msg += searchMsg;
   $("notice").innerHTML = msg ? `<p class="notice">${msg}</p>` : "";
   $("dl").disabled = !shown.length;
+  renderFigure();
   const show = shown.length > 0 && conds.length > 0;
   $("tablePanel").hidden = $("cardPanel").hidden = !show;
   if (!show) return;
 
   const colsFor = c => ["log2FC", ...(c.hasSE ? ["95% CI"] : []), "padj", ...(c.samples.length ? groupNames(c) : ["baseMean"])];
-  let h = `<thead><tr><th class="gene" rowspan="2">Gene</th>${conds.map(c => `<th class="grp" colspan="${colsFor(c).length}">${esc(c.name)}</th>`).join("")}</tr><tr>`;
+  const allSel = shown.every(g => selected.includes(g));
+  let h = `<thead><tr><th class="selcol" rowspan="2"><input type="checkbox" id="selAll" ${allSel ? "checked" : ""} aria-label="Select all shown genes for the figure" title="Select all shown genes"></th><th class="gene" rowspan="2">Gene</th>${conds.map(c => `<th class="grp" colspan="${colsFor(c).length}">${esc(c.name)}</th>`).join("")}</tr><tr>`;
   for (const c of conds) h += colsFor(c).map(x => `<th>${esc(x)}</th>`).join("");
   h += `</tr></thead><tbody>`;
   for (const g of shown) {
-    h += `<tr><td class="gene"><a href="#card-${esc(g)}">${esc(g)}</a></td>`;
+    h += `<tr><td class="selcol"><input type="checkbox" class="gsel" data-g="${esc(g)}" ${selected.includes(g) ? "checked" : ""} aria-label="Add ${esc(g)} to figure"></td><td class="gene"><a href="#card-${esc(g)}">${esc(g)}</a></td>`;
     for (const c of conds) {
       const r = c.rows[g], n = colsFor(c).length;
       if (!r) { h += `<td class="na" colspan="${n}" style="text-align:center">not in results</td>`; continue; }
@@ -548,6 +596,229 @@ function downloadCSV() {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
+/* ---------- forest-plot figure ---------- */
+const FIG_COLORS = ["#E8643A", "#2878D6", "#1BA672", "#8E5CC2", "#D4A017", "#6B6B6B"];
+const MARKERS = { square: "Square", circle: "Circle", diamond: "Diamond", triangle: "Triangle", "triangle-down": "Triangle (down)" };
+const MARKER_KEYS = Object.keys(MARKERS);
+let selected = [];
+try { selected = JSON.parse(localStorage.getItem("deseqExplorerSel") || "[]"); } catch (e) {}
+const saveSel = () => { try { localStorage.setItem("deseqExplorerSel", JSON.stringify(selected)); } catch (e) {} };
+
+const FIG_INPUTS = ["figOrder", "figNames", "figFont", "figFs", "figW", "figLegend", "figXmin", "figXmax", "figOpen", "figBands", "figBg", "figXTitle"];
+function figOpts() {
+  const v = id => $(id).value, n = id => { const x = parseFloat($(id).value); return Number.isFinite(x) ? x : null; };
+  return {
+    order: v("figOrder"), names: v("figNames"), font: v("figFont").trim(), fs: Math.min(40, Math.max(8, n("figFs") || 16)),
+    width: Math.min(3000, Math.max(300, n("figW") || 640)), legend: v("figLegend"), xmin: n("figXmin"), xmax: n("figXmax"),
+    open: $("figOpen").checked, bands: $("figBands").checked, bg: $("figBg").checked, xtitle: v("figXTitle"),
+  };
+}
+function saveFigOpts() {
+  try { localStorage.setItem("deseqExplorerFig", JSON.stringify(Object.fromEntries(FIG_INPUTS.map(id => [id, $(id).type === "checkbox" ? $(id).checked : $(id).value])))); } catch (e) {}
+}
+function restoreFigOpts() {
+  try {
+    const o = JSON.parse(localStorage.getItem("deseqExplorerFig") || "{}");
+    for (const [id, v] of Object.entries(o)) if ($(id)) { if ($(id).type === "checkbox") $(id).checked = v; else $(id).value = v; }
+  } catch (e) {}
+}
+
+function ensureFig() {
+  conds.forEach((c, i) => {
+    if (!c.fig) c.fig = { include: true, label: "", color: FIG_COLORS[i % FIG_COLORS.length], marker: MARKER_KEYS[i % MARKER_KEYS.length] };
+  });
+}
+
+const mctx = document.createElement("canvas").getContext("2d");
+const fontStack = f => (f ? `'${f.replace(/['"]/g, "")}', ` : "") + "'Helvetica Neue', Helvetica, Arial, sans-serif";
+function textW(t, size, weight, italic, fam) { mctx.font = `${italic ? "italic " : ""}${weight} ${size}px ${fam}`; return mctx.measureText(t).width; }
+const r2 = v => Math.round(v * 100) / 100;
+function wrapLabel(t, max) {
+  const lines = []; let cur = "";
+  for (const w of t.split(/\s+/).filter(Boolean)) { if (cur && (cur + " " + w).length > max) { lines.push(cur); cur = w; } else cur = cur ? cur + " " + w : w; }
+  if (cur) lines.push(cur);
+  return lines.length ? lines : [""];
+}
+function markerSVG(type, x, y, s, fill, stroke, sw) {
+  const a = `fill="${fill}" stroke="${stroke}" stroke-width="${r2(sw)}"`;
+  x = r2(x); y = r2(y);
+  if (type === "circle") return `<circle cx="${x}" cy="${y}" r="${r2(s)}" ${a}/>`;
+  if (type === "square") { const h = s * 0.9; return `<rect x="${r2(x - h)}" y="${r2(y - h)}" width="${r2(2 * h)}" height="${r2(2 * h)}" ${a}/>`; }
+  if (type === "diamond") { const h = s * 1.25; return `<polygon points="${x},${r2(y - h)} ${r2(x + h)},${y} ${x},${r2(y + h)} ${r2(x - h)},${y}" ${a}/>`; }
+  const h = s * 1.2, d = type === "triangle" ? 1 : -1;
+  return `<polygon points="${x},${r2(y - d * h)} ${r2(x + h * 0.95)},${r2(y + d * h * 0.65)} ${r2(x - h * 0.95)},${r2(y + d * h * 0.65)}" ${a}/>`;
+}
+
+function buildFigure() {
+  ensureFig();
+  const comps = conds.filter(c => c.fig.include);
+  const genes = selected.filter(g => comps.some(c => c.rows[g]));
+  if (!genes.length || !comps.length) return null;
+  const o = figOpts(), fs = o.fs, fam = fontStack(o.font), n = comps.length;
+  const cut = parseFloat($("cut").value);
+  const sub = fs * 0.62, rowH = Math.max(fs * 1.9, (n + 1) * sub + fs * 0.25);
+  const ms = fs * 0.36, sw = Math.max(1.2, fs * 0.16);
+  const val = (c, g) => { const r = c.rows[g]; if (!r || r[2] == null) return null; const k = ci95(r); return { lfc: r[2], lo: k ? k[0] : null, hi: k ? k[1] : null, padj: r[4] }; };
+  const meanL = g => mean(comps.map(c => val(c, g)).filter(Boolean).map(v => v.lfc)) ?? 0;
+  const order = [...genes];
+  if (o.order === "desc") order.sort((a, b) => meanL(b) - meanL(a));
+  else if (o.order === "asc") order.sort((a, b) => meanL(a) - meanL(b));
+  else if (o.order === "alpha") order.sort(byName);
+
+  // x range: all points and intervals, always including 0
+  let lo = 0, hi = 0;
+  for (const g of order) for (const c of comps) { const v = val(c, g); if (v) { lo = Math.min(lo, v.lo ?? v.lfc, v.lfc); hi = Math.max(hi, v.hi ?? v.lfc, v.lfc); } }
+  const span = hi - lo || 1; lo -= span * 0.04; hi += span * 0.04;
+  if (o.xmin != null) lo = o.xmin;
+  if (o.xmax != null) hi = o.xmax;
+  if (hi <= lo) hi = lo + 1;
+  const raw = (hi - lo) / 8, mag = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(s => s >= raw);
+  const ticks = []; for (let t = Math.ceil(lo / step - 1e-9) * step; t <= hi + 1e-9; t += step) ticks.push(+t.toFixed(10));
+
+  const nameOf = g => o.names === "title" ? g.charAt(0).toUpperCase() + g.slice(1).toLowerCase() : o.names === "upper" ? g.toUpperCase() : g;
+  const labFs = fs * 1.05, labW = Math.max(...order.map(g => textW(nameOf(g), labFs, 600, true, fam))) + fs * 0.6;
+
+  // legend size
+  const lh = fs * 1.02, pad = fs * 0.7, sampleW = fs * 2.4, gap = fs * 0.45;
+  const items = comps.map(c => ({ c, lines: wrapLabel(c.fig.label || c.name, 16) }));
+  const textMax = Math.max(...items.flatMap(it => it.lines.map(l => textW(l, fs, 500, false, fam))));
+  const itemH = it => Math.max(it.lines.length * lh, ms * 2.8);
+  const legW = pad + sampleW + fs * 0.5 + textMax + pad;
+  const legH = pad + items.reduce((s, it) => s + itemH(it), 0) + gap * (n - 1) + pad;
+
+  const top = fs * 0.5, plotH = order.length * rowH, axisH = (o.xtitle ? fs * 3.4 : fs * 2.1), H = top + plotH + axisH;
+  const W = o.width, x0 = labW + fs * 0.4;
+  const yOf = (i, j) => top + i * rowH + (rowH - (n - 1) * sub) / 2 + j * sub;
+
+  const layout = outside => {
+    const x1 = outside ? W - legW - fs * 1.2 : W - fs * 0.6;
+    return { x1, X: v => x0 + (v - lo) / (hi - lo) * (x1 - x0) };
+  };
+  // where can the legend go without covering data?
+  const boxesFor = L => {
+    const b = [];
+    order.forEach((g, i) => comps.forEach((c, j) => {
+      const v = val(c, g); if (!v) return;
+      const y = yOf(i, j), a = L.X(Math.max(lo, Math.min(hi, v.lo ?? v.lfc))), z = L.X(Math.max(lo, Math.min(hi, v.hi ?? v.lfc)));
+      b.push([Math.min(a, L.X(v.lfc)) - ms * 1.3, y - ms * 1.3, Math.max(z, L.X(v.lfc)) + ms * 1.3, y + ms * 1.3]);
+    }));
+    if (lo < 0 && hi > 0) b.push([L.X(0) - sw, top, L.X(0) + sw, top + plotH]);
+    return b;
+  };
+  const corner = (L, pos) => {
+    const m = fs * 0.5;
+    const x = pos[1] === "r" ? L.x1 - m - legW : x0 + m, y = pos[0] === "l" ? top + plotH - m - legH : top + m;
+    return [x, y];
+  };
+  let L = layout(o.legend === "outside"), leg = null;
+  if (o.legend === "auto") {
+    const b = boxesFor(L);
+    for (const pos of ["lr", "ur", "ll", "ul"]) {
+      const [x, y] = corner(L, pos);
+      if (y < top || x < x0) continue;
+      if (!b.some(([a1, b1, a2, b2]) => a1 < x + legW && a2 > x && b1 < y + legH && b2 > y)) { leg = [x, y]; break; }
+    }
+    if (!leg) { L = layout(true); leg = [L.x1 + fs * 1.2, top]; }
+  } else if (o.legend === "outside") leg = [L.x1 + fs * 1.2, top];
+  else if (o.legend !== "none") leg = corner(L, o.legend);
+  const { x1, X } = L;
+
+  const T = (x, y, txt, size, attrs) => `<text x="${r2(x)}" y="${r2(y)}" font-family="${fam}" font-size="${r2(size)}" ${attrs}>${esc(txt)}</text>`;
+  let s = `<svg xmlns="http://www.w3.org/2000/svg" width="${r2(W)}" height="${r2(H)}" viewBox="0 0 ${r2(W)} ${r2(H)}">`;
+  s += `<defs><clipPath id="plot-area"><rect x="${r2(x0)}" y="${r2(top)}" width="${r2(x1 - x0)}" height="${r2(plotH)}"/></clipPath></defs>`;
+  if (!o.bg) s += `<rect id="background" x="0" y="0" width="${r2(W)}" height="${r2(H)}" fill="#FFFFFF"/>`;
+  if (o.bands) {
+    s += `<g id="row-shading">`;
+    order.forEach((g, i) => { if (i % 2 === 0) s += `<rect x="${r2(x0)}" y="${r2(top + i * rowH)}" width="${r2(x1 - x0)}" height="${r2(rowH)}" fill="#F2F1EE"/>`; });
+    s += `</g>`;
+  }
+  if (lo < 0 && hi > 0) s += `<line id="zero-line" x1="${r2(X(0))}" x2="${r2(X(0))}" y1="${r2(top)}" y2="${r2(top + plotH)}" stroke="#555555" stroke-width="${r2(sw * 0.9)}"/>`;
+  s += `<g id="data" clip-path="url(#plot-area)">`;
+  order.forEach((g, i) => {
+    s += `<g id="gene-${esc(g.replace(/[^A-Za-z0-9_-]/g, "_"))}">`;
+    comps.forEach((c, j) => {
+      const v = val(c, g); if (!v) return;
+      const y = yOf(i, j), col = c.fig.color;
+      if (v.lo != null) s += `<line x1="${r2(X(v.lo))}" x2="${r2(X(v.hi))}" y1="${r2(y)}" y2="${r2(y)}" stroke="${col}" stroke-width="${r2(sw)}"/>`;
+      const hollow = o.open && !(v.padj != null && v.padj < (isNaN(cut) ? 0.05 : cut));
+      s += markerSVG(c.fig.marker, X(v.lfc), y, ms, hollow ? "#FFFFFF" : col, hollow ? col : "#FFFFFF", hollow ? sw * 0.8 : sw * 0.55);
+    });
+    s += `</g>`;
+  });
+  s += `</g><g id="gene-labels">`;
+  order.forEach((g, i) => { s += T(x0 - fs * 0.4, top + (i + 0.5) * rowH + labFs * 0.35, nameOf(g), labFs, `font-style="italic" font-weight="600" text-anchor="end" fill="#1D1D1F"`); });
+  s += `</g><g id="x-axis">`;
+  const ay = top + plotH;
+  s += `<line x1="${r2(x0)}" x2="${r2(x1)}" y1="${r2(ay)}" y2="${r2(ay)}" stroke="#555555" stroke-width="${r2(sw * 0.8)}"/>`;
+  for (const t of ticks) {
+    const lab = (Math.abs(t) < 1e-9 ? "0" : String(+t.toPrecision(6))).replace("-", "−");
+    s += `<line x1="${r2(X(t))}" x2="${r2(X(t))}" y1="${r2(ay)}" y2="${r2(ay + fs * 0.35)}" stroke="#555555" stroke-width="${r2(sw * 0.8)}"/>`
+       + T(X(t), ay + fs * 1.4, lab, fs * 0.95, `font-style="italic" font-weight="500" text-anchor="middle" fill="#444444"`);
+  }
+  if (o.xtitle) s += T((x0 + x1) / 2, ay + fs * 2.9, o.xtitle, fs, `font-style="italic" font-weight="500" text-anchor="middle" fill="#1D1D1F"`);
+  s += `</g>`;
+  if (leg) {
+    const [lx, ly] = leg;
+    s += `<g id="legend"><rect x="${r2(lx)}" y="${r2(ly)}" width="${r2(legW)}" height="${r2(legH)}" rx="${r2(fs * 0.8)}" fill="#D9D9DB" stroke="#8C8C8C" stroke-width="${r2(sw * 0.8)}"/>`;
+    let yy = ly + pad;
+    items.forEach(it => {
+      const h = itemH(it), cy = yy + h / 2, sx = lx + pad, col = it.c.fig.color;
+      s += `<line x1="${r2(sx)}" x2="${r2(sx + sampleW)}" y1="${r2(cy)}" y2="${r2(cy)}" stroke="${col}" stroke-width="${r2(sw)}"/>`
+         + markerSVG(it.c.fig.marker, sx + sampleW / 2, cy, ms, col, "#FFFFFF", sw * 0.55);
+      const ty = cy - (it.lines.length - 1) * lh / 2 + fs * 0.35;
+      it.lines.forEach((l, k) => { s += T(sx + sampleW + fs * 0.5, ty + k * lh, l, fs, `font-weight="500" fill="#1D1D1F"`); });
+      yy += h + gap;
+    });
+    s += `</g>`;
+  }
+  return { svg: s + `</svg>`, W, H, missing: selected.filter(g => !genes.includes(g)) };
+}
+
+function renderFigPanel() {
+  ensureFig();
+  $("figPanel").hidden = !conds.length;
+  if (!conds.length) return;
+  $("selChips").innerHTML = selected.length
+    ? selected.map(g => `<span class="chip">${esc(g)}<button data-rm="${esc(g)}" aria-label="Remove ${esc(g)}">&times;</button></span>`).join("")
+    : `<span class="hint" style="margin:0">Tick genes in the Summary table to add them to the figure. Selections are kept as you search.</span>`;
+  $("clearSel").hidden = !selected.length;
+  $("figComps").innerHTML = `<tr><th>Show</th><th>Comparison</th><th>Legend label</th><th>Colour</th><th>Marker</th></tr>` + conds.map((c, i) => `<tr data-i="${i}">
+      <td><input type="checkbox" data-f="include" ${c.fig.include ? "checked" : ""} aria-label="Show ${esc(c.name)}"></td>
+      <td>${esc(c.name)}</td>
+      <td><input type="text" data-f="label" value="${esc(c.fig.label)}" placeholder="${esc(c.name)}"></td>
+      <td><input type="color" data-f="color" value="${esc(c.fig.color)}" aria-label="Colour for ${esc(c.name)}"></td>
+      <td><select data-f="marker">${MARKER_KEYS.map(k => `<option value="${k}" ${c.fig.marker === k ? "selected" : ""}>${MARKERS[k]}</option>`).join("")}</select></td>
+    </tr>`).join("");
+  renderFigure();
+}
+function renderFigure() {
+  if ($("figPanel").hidden) return;
+  const f = buildFigure();
+  $("figPreview").innerHTML = f ? f.svg : `<p class="hint" style="text-align:center;color:#6b6b70">No figure yet: select at least one gene and one comparison.</p>`;
+  $("figSvg").disabled = $("figPng").disabled = !f;
+  $("figMsg").innerHTML = f && f.missing.length ? `<p class="notice">Not in any shown comparison: <b>${f.missing.map(esc).join(", ")}</b>.</p>` : "";
+}
+function download(blob, name) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+}
+function downloadSVG() {
+  const f = buildFigure(); if (!f) return;
+  download(new Blob(['<?xml version="1.0" encoding="UTF-8"?>\n' + f.svg], { type: "image/svg+xml" }), "forest_plot.svg");
+}
+function downloadPNG() {
+  const f = buildFigure(); if (!f) return;
+  const scale = 4, img = new Image(), url = URL.createObjectURL(new Blob([f.svg], { type: "image/svg+xml" }));
+  img.onload = () => {
+    const cv = document.createElement("canvas"); cv.width = Math.round(f.W * scale); cv.height = Math.round(f.H * scale);
+    const ctx = cv.getContext("2d"); ctx.scale(scale, scale); ctx.drawImage(img, 0, 0, f.W, f.H);
+    URL.revokeObjectURL(url);
+    cv.toBlob(b => download(b, "forest_plot.png"), "image/png");
+  };
+  img.src = url;
+}
+
 /* ---------- autocomplete ---------- */
 let sel = -1;
 function currentToken() {
@@ -595,6 +866,34 @@ $("go").onclick = run;
 $("dl").onclick = downloadCSV;
 $("clear").onclick = () => { q.value = ""; current = []; searchMsg = ""; render(); q.focus(); };
 
+$("tbl").addEventListener("change", ev => {
+  const t = ev.target;
+  if (t.id === "selAll") {
+    if (t.checked) shown.forEach(g => { if (!selected.includes(g)) selected.push(g); });
+    else selected = selected.filter(g => !shown.includes(g));
+    document.querySelectorAll("#tbl .gsel").forEach(cb => cb.checked = t.checked);
+  } else if (t.classList.contains("gsel")) {
+    const g = t.dataset.g;
+    selected = t.checked ? [...selected.filter(x => x !== g), g] : selected.filter(x => x !== g);
+    $("selAll").checked = shown.every(x => selected.includes(x));
+  } else return;
+  saveSel(); renderFigPanel();
+});
+$("selChips").addEventListener("click", ev => {
+  const b = ev.target.closest("button[data-rm]"); if (!b) return;
+  selected = selected.filter(g => g !== b.dataset.rm); saveSel(); renderFigPanel(); render();
+});
+$("clearSel").onclick = () => { selected = []; saveSel(); renderFigPanel(); render(); };
+$("figComps").addEventListener("input", ev => {
+  const tr = ev.target.closest("tr[data-i]"), f = ev.target.dataset.f; if (!tr || !f) return;
+  const c = conds[+tr.dataset.i];
+  c.fig[f] = ev.target.type === "checkbox" ? ev.target.checked : ev.target.value;
+  saveData(); renderFigure();
+});
+FIG_INPUTS.forEach(id => $(id).addEventListener("input", () => { saveFigOpts(); renderFigure(); }));
+$("figSvg").onclick = downloadSVG;
+$("figPng").onclick = downloadPNG;
+
 $("pickFiles").onclick = () => $("fileInput").click();
 $("pickFolder").onclick = () => $("folderInput").click();
 $("fileInput").onchange = e => { loadFiles(e.target.files); e.target.value = ""; };
@@ -611,6 +910,7 @@ window.addEventListener("dragover", e => e.preventDefault());
 window.addEventListener("drop", e => e.preventDefault());
 
 (async () => {
+  restoreFigOpts();
   await restoreData();
   try { const saved = localStorage.getItem("deseqExplorerQuery"); if (saved) q.value = saved; } catch (e) {}
   dataChanged();
