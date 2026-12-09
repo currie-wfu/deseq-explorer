@@ -29,6 +29,8 @@ Columns are matched by header name, in any order. Matching ignores case and punc
 
 Sample groups are guessed from the sample column names (for example `rep1_Treated_day3` and `rep1_Control_day3` give Treated and Control). You can rename comparisons, reorder them, and edit or exclude samples under **Edit sample groups**. Files without sample columns still work; the table and plots then show the statistics only.
 
+When a file has an `lfcSE` column, the table, plots and CSV export also show a 95% confidence interval for log2FC, calculated as log2FC ± 1.96 × lfcSE.
+
 Notes:
 - The sign of log2FC follows the contrast used when the file was made. The page cannot tell which group is the numerator.
 - Counts are plotted as they appear in the file, so mixing normalized and raw counts across files puts them on different scales.
